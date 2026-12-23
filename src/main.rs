@@ -251,7 +251,8 @@ fn run(args: &[String]) -> R<()> {
     match args.first().map(String::as_str) {
         Some("capture") => capture::run(&mut open()?, &hook_input()),
         Some("digest") => {
-            let input = hook_input();
+            // Only a hook sends input. A script with an open pipe would otherwise wait forever.
+            let input = if rest.iter().any(|a| a == "--hook") { hook_input() } else { Default::default() };
             // Injection stays off until `memo on`, so it never doubles another memory plugin.
             if rest.iter().any(|a| a == "--hook") && !data_dir().join("inject").exists() {
                 return Ok(());
