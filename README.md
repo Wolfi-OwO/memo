@@ -1,0 +1,38 @@
+# memo
+
+Session memory for Claude Code that calls no model, so it never pauses for quota.
+Hooks read the new part of each transcript into a local SQLite database; a short digest can be loaded at session start.
+
+## Commands
+
+| Command | What it does |
+|---|---|
+| `memo search [-p project] words` | Full-text search over imported and captured history |
+| `memo search --tools words` | Scan raw tool calls |
+| `memo show obs:12` | One full record (`sum:`, `prompt:`, `tool:`, `event:`) |
+| `memo state <list> task=… status=…` | To-do and working state; `memo state` prints what is open |
+| `memo note text` | Save a lesson |
+| `memo digest` | Preview the session-start text for this directory |
+| `memo import` | Copy claude-mem's database again (safe to repeat) |
+| `memo on` / `memo off` | Load the digest at session start, or not (off by default) |
+
+## Switching over from claude-mem
+
+```sh
+memo import
+claude plugin disable claude-mem@thedotmack
+memo on
+```
+
+Back: `memo off && claude plugin enable claude-mem@thedotmack`.
+
+## Setup
+
+`cargo build --release`, link `target/release/memo` to `~/.local/bin/memo`, and add these command hooks to `~/.claude/settings.json`:
+`SessionStart` (matcher `startup|clear|compact`): `memo digest --hook`; `Stop` (async), `PreCompact`, `SessionEnd`: `memo capture`.
+
+To remove it, delete those four hooks (or restore `settings.json.bak-before-memo`), the link, and `~/.local/share/memo`.
+
+## Data
+
+`~/.local/share/memo/memo.db`, readable only by you. It holds prompts, replies and raw tool output, which can include secrets. Do not sync or publish it.
