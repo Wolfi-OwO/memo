@@ -13,7 +13,7 @@ mod digest;
 mod import;
 
 use rusqlite::{params, Connection};
-use std::io::Read;
+use std::io::{IsTerminal, Read};
 use std::path::{Path, PathBuf};
 
 pub type R<T> = Result<T, Box<dyn std::error::Error>>;
@@ -87,7 +87,10 @@ fn here() -> String {
 
 fn hook_input() -> serde_json::Value {
     let mut s = String::new();
-    let _ = std::io::stdin().read_to_string(&mut s);
+    // Run by hand there is no hook input, and waiting for one would look like a hang.
+    if !std::io::stdin().is_terminal() {
+        let _ = std::io::stdin().read_to_string(&mut s);
+    }
     serde_json::from_str(&s).unwrap_or_default()
 }
 
@@ -129,7 +132,7 @@ fn search(c: &Connection, args: &[String]) -> R<()> {
     let m = words.iter().map(|w| format!("\"{}\"", w.replace('"', "\"\""))).collect::<Vec<_>>().join(" ");
     let mut q = c.prepare(
         "SELECT ref, date, project, snippet(search,3,'','',' … ',24) FROM search
-         WHERE search MATCH ?1 AND (?2 IS NULL OR project = ?2) ORDER BY rank LIMIT 15",
+         WHERE search MATCH ?1 AND (?2 IS NULL OR project = ?2 OR project LIKE ?2 || '/%') ORDER BY rank LIMIT 15",
     )?;
     let mut rows = q.query(params![m, project])?;
     while let Some(r) = rows.next()? {

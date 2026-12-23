@@ -35,4 +35,4 @@ To remove it, delete those four hooks (or restore `settings.json.bak-before-memo
 
 ## Data
 
-`~/.local/share/memo/memo.db`, readable only by you. It holds prompts, replies and raw tool output, which can include secrets. Do not sync or publish it.
+`~/.local/share/memo/memo.db`, readable only by you. It holds prompts, replies, tool names with a short argument and, for history imported from claude-mem, raw tool output. Any of that can include secrets. Do not sync or publish it.
