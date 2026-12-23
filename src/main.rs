@@ -143,7 +143,18 @@ fn search(c: &Connection, args: &[String]) -> R<()> {
 }
 
 fn show(c: &Connection, id: &str) -> R<()> {
-    let (kind, n) = id.split_once(':').ok_or("usage: memo show obs:12 | sum:3 | prompt:4 | tool:5 | event:uuid")?;
+    // The overview's own numbering: #12838, #S1068, #e42.
+    let id = id.trim_start_matches('#');
+    if let Some(row) = id.strip_prefix('e').and_then(|n| n.parse::<i64>().ok()) {
+        return show_turn(c, row);
+    }
+    let (kind, n) = match id.split_once(':') {
+        Some(pair) => pair,
+        None => match id.strip_prefix('S') {
+            Some(n) => ("sum", n),
+            None => ("obs", id),
+        },
+    };
     let (table, key) = match kind {
         "obs" => ("cm_observations", "id"),
         "sum" => ("cm_session_summaries", "id"),
@@ -163,6 +174,24 @@ fn show(c: &Connection, id: &str) -> R<()> {
                 _ => {}
             }
         }
+    }
+    Ok(())
+}
+
+/// A captured request with everything that followed it, up to the next one.
+fn show_turn(c: &Connection, row: i64) -> R<()> {
+    let mut q = c.prepare(
+        "SELECT kind, text, rowid FROM events
+         WHERE session = (SELECT session FROM events WHERE rowid = ?1) AND ts >= (SELECT ts FROM events WHERE rowid = ?1) AND kind != 'usage'
+         ORDER BY ts, rowid",
+    )?;
+    let mut rows = q.query(params![row])?;
+    while let Some(r) = rows.next()? {
+        let kind: String = r.get(0)?;
+        if kind == "prompt" && r.get::<_, i64>(2)? != row {
+            break;
+        }
+        out!("{kind}: {}", r.get::<_, String>(1)?);
     }
     Ok(())
 }

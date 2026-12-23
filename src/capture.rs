@@ -58,6 +58,15 @@ fn store(c: &Connection, v: &Value) -> R<()> {
     let ts = v["timestamp"].as_str().unwrap_or("");
     let content = queued.unwrap_or(&v["message"]["content"]);
     let kind = if queued.is_some() { "user" } else { kind };
+    // New tokens this answer cost. Every block of a message repeats the figure, so keep one per message.
+    if let (Some(id), Some(u)) = (v["message"]["id"].as_str(), v["message"]["usage"].as_object()) {
+        let spent: u64 = ["input_tokens", "cache_creation_input_tokens", "output_tokens"].iter().filter_map(|k| u.get(*k).and_then(Value::as_u64)).sum();
+        c.execute(
+            "INSERT INTO events VALUES(?1,?2,?3,?4,'usage',?5)
+             ON CONFLICT(uuid) DO UPDATE SET text = max(CAST(text AS INTEGER), CAST(excluded.text AS INTEGER))",
+            params![format!("usage:{id}"), session, project, ts, spent.to_string()],
+        )?;
+    }
     let blocks: Vec<Value> = match content {
         Value::String(s) => vec![serde_json::json!({"type": "text", "text": s})],
         Value::Array(a) => a.clone(),
