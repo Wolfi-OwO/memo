@@ -7,9 +7,9 @@ use rusqlite::{params, Connection};
 const CAP: usize = 4800;
 
 /// claude-mem names worktrees "repo/worktree"; both belong to the repo.
-const SAME_PROJECT: &str = "(project = ?1 OR project LIKE ?1 || '/%')";
+pub const SAME_PROJECT: &str = "(project = ?1 OR project LIKE ?1 || '/%')";
 
-fn has_table(c: &Connection, t: &str) -> bool {
+pub fn has_table(c: &Connection, t: &str) -> bool {
     c.query_row("SELECT 1 FROM sqlite_master WHERE name = ?1", [t], |_| Ok(())).is_ok()
 }
 

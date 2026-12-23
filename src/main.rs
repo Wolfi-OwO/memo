@@ -11,6 +11,7 @@ macro_rules! out {
 mod capture;
 mod digest;
 mod import;
+mod status;
 
 use rusqlite::{params, Connection};
 use std::io::{IsTerminal, Read};
@@ -206,7 +207,25 @@ fn run(args: &[String]) -> R<()> {
                 return Ok(());
             }
             let cwd = input["cwd"].as_str().map(project_of).unwrap_or_else(here);
-            print!("{}", digest::build(&open()?, &cwd)?);
+            let c = open()?;
+            let text = digest::build(&c, &cwd)?;
+            if rest.iter().any(|a| a == "--hook") {
+                // Two channels: the overview is for the person, only the short text reaches the model.
+                let message = status::build(&c, &cwd, text.len())?;
+                print!("{}", serde_json::json!({
+                    "systemMessage": message,
+                    "hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": text},
+                }));
+            } else {
+                print!("{text}");
+            }
+            Ok(())
+        }
+        Some("status") => {
+            let c = open()?;
+            let project = here();
+            let loaded = digest::build(&c, &project)?.len();
+            out!("{}", status::build(&c, &project, loaded)?);
             Ok(())
         }
         Some("import") => import::run(&open()?, rest.first().map(PathBuf::from).unwrap_or_else(|| home().join(".claude-mem/claude-mem.db"))),
@@ -225,7 +244,7 @@ fn run(args: &[String]) -> R<()> {
         }
         Some("on") => Ok(std::fs::write(data_dir().join("inject"), "")?),
         Some("off") => Ok(std::fs::remove_file(data_dir().join("inject"))?),
-        _ => Err("memo capture|digest|import|search|show|state|note|on|off".into()),
+        _ => Err("memo capture|digest|status|import|search|show|state|note|on|off".into()),
     }
 }
 

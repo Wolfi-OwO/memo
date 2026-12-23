@@ -12,6 +12,7 @@ Hooks read the new part of each transcript into a local SQLite database; a short
 | `memo show obs:12` | One full record (`sum:`, `prompt:`, `tool:`, `event:`) |
 | `memo state <list> task=… status=…` | To-do and working state; `memo state` prints what is open |
 | `memo note text` | Save a lesson |
+| `memo status` | On-screen overview: recent entries, what is stored, token figures. Also shown at session start |
 | `memo digest` | Preview the session-start text for this directory |
 | `memo import` | Copy claude-mem's database again (safe to repeat) |
 | `memo on` / `memo off` | Load the digest at session start, or not (off by default) |

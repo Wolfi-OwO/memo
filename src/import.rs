@@ -70,6 +70,11 @@ fn index(c: &Connection) -> R<()> {
         };
         c.execute_batch(&format!("INSERT INTO search SELECT '{prefix}:'||id, {project}, substr(created_at,1,10), {body} FROM {table} t"))?;
     }
+    for table in ["cm_observations", "cm_session_summaries"] {
+        if exists(table) {
+            c.execute_batch(&format!("CREATE INDEX IF NOT EXISTS {table}_recent ON {table}(created_at_epoch)"))?;
+        }
+    }
     c.execute_batch("COMMIT")?;
     Ok(())
 }
