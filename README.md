@@ -17,15 +17,10 @@ Hooks read the new part of each transcript into a local SQLite database; a short
 | `memo import` | Copy claude-mem's database again (safe to repeat) |
 | `memo on` / `memo off` | Load the digest at session start, or not (off by default) |
 
-## Switching over from claude-mem
+## Coming from claude-mem
 
-```sh
-memo import
-claude plugin disable claude-mem@thedotmack
-memo on
-```
-
-Back: `memo off && claude plugin enable claude-mem@thedotmack`.
+Run `memo import` while `~/.claude-mem` exists, then `claude plugin uninstall claude-mem@thedotmack` and `memo on`.
+Stop claude-mem's worker and import once more, so nothing written in between is missed.
 
 ## Setup
 
