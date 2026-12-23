@@ -109,7 +109,7 @@ fn insert(c: &Connection, id: &str, session: &str, project: &str, ts: &str, what
     }
     let added = c.execute("INSERT OR IGNORE INTO events VALUES(?1,?2,?3,?4,?5,?6)", params![id, session, project, ts, what, text])?;
     if added == 1 && what != "tool" {
-        c.execute("INSERT INTO search VALUES(?1,?2,?3,?4)", params![format!("event:{id}"), project, ts.get(..10).unwrap_or(""), text])?;
+        crate::search::add(c, &format!("event:{id}"), project, ts.get(..10).unwrap_or(""), "", text)?;
     }
     Ok(())
 }

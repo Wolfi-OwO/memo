@@ -54,22 +54,8 @@ fn copy(c: &Connection, snapshot: &std::path::Path) -> R<()> {
 
 fn index(c: &Connection) -> R<()> {
     let exists = |t: &str| c.query_row("SELECT 1 FROM sqlite_master WHERE name = ?1", [t], |_| Ok(())).is_ok();
-    c.execute_batch("BEGIN IMMEDIATE; DELETE FROM search WHERE ref NOT LIKE 'event:%';")?;
-    for (table, prefix, body) in [
-        ("cm_observations", "obs", "concat_ws(' ', title, subtitle, narrative, text, facts, concepts, files_read, files_modified)"),
-        ("cm_session_summaries", "sum", "concat_ws(' ', request, investigated, learned, completed, next_steps, notes)"),
-        ("cm_user_prompts", "prompt", "prompt_text"),
-    ] {
-        if !exists(table) {
-            continue;
-        }
-        let project = if table == "cm_user_prompts" {
-            "coalesce((SELECT project FROM cm_sdk_sessions s WHERE s.id = t.session_db_id), '')"
-        } else {
-            "project"
-        };
-        c.execute_batch(&format!("INSERT INTO search SELECT '{prefix}:'||id, {project}, substr(created_at,1,10), {body} FROM {table} t"))?;
-    }
+    c.execute_batch("BEGIN IMMEDIATE")?;
+    crate::search::reindex(c)?;
     for table in ["cm_observations", "cm_session_summaries"] {
         if exists(table) {
             c.execute_batch(&format!("CREATE INDEX IF NOT EXISTS {table}_recent ON {table}(created_at_epoch)"))?;

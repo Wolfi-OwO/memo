@@ -11,6 +11,7 @@ macro_rules! out {
 mod capture;
 mod digest;
 mod import;
+mod search;
 mod status;
 
 use rusqlite::{params, Connection};
@@ -56,6 +57,27 @@ pub fn open() -> R<Connection> {
              COMMIT;",
         )?;
     }
+    if v < 2 {
+        c.execute_batch("BEGIN IMMEDIATE")?;
+        // Another process may have upgraded while this one waited for the lock.
+        if c.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))? < 2 {
+            c.execute_batch(search::SCHEMA)?;
+            search::reindex(&c)?;
+            c.execute_batch("DROP TABLE IF EXISTS search; PRAGMA user_version=2;")?;
+        }
+        c.execute_batch("COMMIT")?;
+        // The old index left free pages behind. Best effort: another open session may block it.
+        let _ = c.execute_batch("VACUUM");
+    }
+    if v == 2 {
+        c.execute_batch("BEGIN IMMEDIATE; CREATE TABLE IF NOT EXISTS vocab(term TEXT PRIMARY KEY, n INTEGER) WITHOUT ROWID;")?;
+        search::reindex(&c)?;
+        c.execute_batch("COMMIT")?;
+        let _ = c.execute_batch("VACUUM");
+    }
+    if v < 3 {
+        c.execute_batch("PRAGMA user_version=3")?;
+    }
     Ok(c)
 }
 
@@ -95,49 +117,48 @@ fn hook_input() -> serde_json::Value {
     serde_json::from_str(&s).unwrap_or_default()
 }
 
-fn search(c: &Connection, args: &[String]) -> R<()> {
-    let (mut project, mut tools, mut words) = (None, false, Vec::new());
+fn find(c: &Connection, args: &[String]) -> R<()> {
+    let (mut project, mut tools, mut mode, mut words) = (None, false, search::Mode::All, Vec::new());
     let mut it = args.iter();
     while let Some(a) = it.next() {
         match a.as_str() {
             "-p" => project = it.next().cloned(),
             "--tools" => tools = true,
+            "--words" => mode = search::Mode::Words,
+            "--meaning" => mode = search::Mode::Vector,
             w => words.push(w.to_string()),
         }
     }
     if words.is_empty() {
-        return Err("usage: memo search [-p project] [--tools] words".into());
+        return Err("usage: memo search [-p project] [--words|--meaning|--tools] words".into());
     }
     if tools {
-        // Raw tool traffic is large and unindexed on purpose: a plain scan, only when asked.
-        let like = format!("%{}%", words.join(" "));
-        for (table, sql) in [
-            ("tool", "SELECT id, project, substr(created_at,1,10), tool_name||' '||substr(coalesce(tool_input,''),1,160) FROM cm_tool_uses WHERE (tool_input LIKE ?1 OR tool_response LIKE ?1) ORDER BY id DESC LIMIT 20"),
-            ("event", "SELECT uuid, project, substr(ts,1,10), substr(text,1,200) FROM events WHERE kind='tool' AND text LIKE ?1 ORDER BY ts DESC LIMIT 20"),
-        ] {
-            let Ok(mut q) = c.prepare(sql) else { continue };
-            let mut rows = q.query(params![like])?;
-            while let Some(r) = rows.next()? {
-                let id: rusqlite::types::Value = r.get(0)?;
-                let id = match id {
-                    rusqlite::types::Value::Integer(i) => i.to_string(),
-                    rusqlite::types::Value::Text(t) => t,
-                    _ => String::new(),
-                };
-                out!("{table}:{id} {} {} {}", r.get::<_, String>(2)?, r.get::<_, String>(1)?, one_line(&r.get::<_, String>(3)?, 160));
-            }
-        }
-        return Ok(());
+        return find_tools(c, &words.join(" "));
     }
-    // Each word is quoted so punctuation is never read as FTS syntax.
-    let m = words.iter().map(|w| format!("\"{}\"", w.replace('"', "\"\""))).collect::<Vec<_>>().join(" ");
-    let mut q = c.prepare(
-        "SELECT ref, date, project, snippet(search,3,'','',' … ',24) FROM search
-         WHERE search MATCH ?1 AND (?2 IS NULL OR project = ?2 OR project LIKE ?2 || '/%') ORDER BY rank LIMIT 15",
-    )?;
-    let mut rows = q.query(params![m, project])?;
-    while let Some(r) = rows.next()? {
-        out!("{} {} {} {}", r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, one_line(&r.get::<_, String>(3)?, 220));
+    for h in search::run(c, &words.join(" "), project.as_deref(), mode, 15)? {
+        out!("{} {} {} {}", h.reference, h.date, h.project, h.text);
+    }
+    Ok(())
+}
+
+/// Raw tool traffic is large and unindexed on purpose: a plain scan, only when asked.
+fn find_tools(c: &Connection, words: &str) -> R<()> {
+    let like = format!("%{words}%");
+    for (table, sql) in [
+        ("tool", "SELECT id, project, substr(created_at,1,10), tool_name||' '||substr(coalesce(tool_input,''),1,160) FROM cm_tool_uses WHERE (tool_input LIKE ?1 OR tool_response LIKE ?1) ORDER BY id DESC LIMIT 20"),
+        ("event", "SELECT uuid, project, substr(ts,1,10), substr(text,1,200) FROM events WHERE kind='tool' AND text LIKE ?1 ORDER BY ts DESC LIMIT 20"),
+    ] {
+        let Ok(mut q) = c.prepare(sql) else { continue };
+        let mut rows = q.query(params![like])?;
+        while let Some(r) = rows.next()? {
+            let id: rusqlite::types::Value = r.get(0)?;
+            let id = match id {
+                rusqlite::types::Value::Integer(i) => i.to_string(),
+                rusqlite::types::Value::Text(t) => t,
+                _ => String::new(),
+            };
+            out!("{table}:{id} {} {} {}", r.get::<_, String>(2)?, r.get::<_, String>(1)?, one_line(&r.get::<_, String>(3)?, 160));
+        }
     }
     Ok(())
 }
@@ -258,7 +279,14 @@ fn run(args: &[String]) -> R<()> {
             Ok(())
         }
         Some("import") => import::run(&open()?, rest.first().map(PathBuf::from).unwrap_or_else(|| home().join(".claude-mem/claude-mem.db"))),
-        Some("search") => search(&open()?, rest),
+        Some("search") => find(&open()?, rest),
+        Some("reindex") => {
+            let c = open()?;
+            let tx = c.unchecked_transaction()?;
+            search::reindex(&tx)?;
+            tx.commit()?;
+            Ok(())
+        }
         Some("show") => show(&open()?, rest.first().ok_or("missing id")?),
         Some("state") => state(&open()?, rest),
         Some("note") => {
@@ -268,12 +296,13 @@ fn run(args: &[String]) -> R<()> {
                 "INSERT INTO events VALUES('note-'||lower(hex(randomblob(8))), 'manual', ?1, strftime('%Y-%m-%dT%H:%M:%fZ'), 'note', ?2)",
                 params![here(), text],
             )?;
-            c.execute("INSERT INTO search SELECT 'event:'||uuid, project, substr(ts,1,10), text FROM events WHERE rowid = last_insert_rowid()", [])?;
+            let (id, date): (String, String) = c.query_row("SELECT uuid, substr(ts,1,10) FROM events WHERE rowid = last_insert_rowid()", [], |r| Ok((r.get(0)?, r.get(1)?)))?;
+            search::add(&c, &format!("event:{id}"), &here(), &date, "", &text)?;
             Ok(())
         }
         Some("on") => Ok(std::fs::write(data_dir().join("inject"), "")?),
         Some("off") => Ok(std::fs::remove_file(data_dir().join("inject"))?),
-        _ => Err("memo capture|digest|status|import|search|show|state|note|on|off".into()),
+        _ => Err("memo capture|digest|status|import|reindex|search|show|state|note|on|off".into()),
     }
 }
 
