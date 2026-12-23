@@ -197,7 +197,11 @@ fn by_parts(c: &Connection, terms: &[String], project: Option<&str>) -> R<Vec<i6
 
 fn by_meaning(c: &Connection, model: &StaticModel, query: &str, project: Option<&str>) -> R<Vec<i64>> {
     let wanted: Vec<i8> = quantize(&model.encode_single(query)).into_iter().map(|b| b as i8).collect();
-    let sql = format!("SELECT v.id, v.v FROM vectors v JOIN docs d ON d.id = v.id WHERE v.model = ?1 AND {IN_PROJECT}");
+    // Without a project filter the documents table is not needed, and it is the large one.
+    let sql = match project {
+        Some(_) => format!("SELECT v.id, v.v FROM vectors v JOIN docs d ON d.id = v.id WHERE v.model = ?1 AND {IN_PROJECT}"),
+        None => "SELECT id, v FROM vectors WHERE model = ?1 AND ?2 IS NULL".into(),
+    };
     let mut q = c.prepare(&sql)?;
     let mut rows = q.query(params![MODEL, project])?;
     // A plain scan: a few milliseconds for tens of thousands of records, and exact.
