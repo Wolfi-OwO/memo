@@ -1,4 +1,4 @@
-//! Session memory for Claude Code without a model: hooks store what happened, a digest replays it.
+//! Session memory for Claude Code without a language model: hooks store what happened, a digest replays it.
 
 /// println! panics when the reader closes the pipe early (`memo search … | head`).
 macro_rules! out {

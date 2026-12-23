@@ -3,7 +3,7 @@
 use crate::{one_line, R};
 use rusqlite::{params, Connection};
 
-/// About 1,200 tokens.
+/// At most about 2,000 tokens.
 const CAP: usize = 4800;
 
 /// claude-mem names worktrees "repo/worktree"; both belong to the repo.

@@ -1,13 +1,14 @@
 # memo
 
-Session memory for Claude Code that calls no model, so it never pauses for quota.
+Session memory for Claude Code that uses no language model, so it never pauses for quota and nothing runs in the background.
 Hooks read the new part of each transcript into a local SQLite database; a short digest can be loaded at session start.
 
 ## Commands
 
 | Command | What it does |
 |---|---|
-| `memo search [-p project] words` | Full-text search over imported and captured history |
+| `memo search [-p project] words` | Search by word, part of a word and meaning, with spelling correction; `--words` or `--meaning` for one kind |
+| `memo reindex` | Rebuild the search indexes from the stored records |
 | `memo search --tools words` | Scan raw tool calls |
 | `memo show obs:12` | One full record (`sum:`, `prompt:`, `tool:`, `event:`) |
 | `memo state <list> task=… status=…` | To-do and working state; `memo state` prints what is open |
@@ -21,6 +22,10 @@ Hooks read the new part of each transcript into a local SQLite database; a short
 
 Run `memo import` while `~/.claude-mem` exists, then `claude plugin uninstall claude-mem@thedotmack` and `memo on`.
 Stop claude-mem's worker and import once more, so nothing written in between is missed.
+
+## Search
+
+Words and fragments use SQLite FTS5. Meaning uses the static embedding model `minishlab/potion-base-8M` (MIT, 30 MB), a lookup table rather than a running model. Put its `config.json`, `tokenizer.json` and `model.safetensors` into `~/.local/share/memo/models/potion-base-8M/`; without them search falls back to words. It is an English model, so German questions about English records often miss.
 
 ## Setup
 
