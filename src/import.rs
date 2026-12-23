@@ -24,6 +24,12 @@ fn copy(c: &Connection, snapshot: &std::path::Path) -> R<()> {
         .prepare("SELECT name, sql FROM src.sqlite_master WHERE type='table' AND sql NOT LIKE 'CREATE VIRTUAL%' AND name NOT LIKE 'sqlite%' AND name NOT LIKE '%\\_fts%' ESCAPE '\\' ORDER BY name")?
         .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
         .collect::<Result<_, _>>()?;
+    // A recreated claude-mem database numbers its records from 1 again and would overwrite imported ones.
+    let highest = |sql: &str| c.query_row(sql, [], |r| r.get::<_, Option<i64>>(0)).ok().flatten().unwrap_or(0);
+    let (theirs, ours) = (highest("SELECT max(id) FROM src.observations"), highest("SELECT max(id) FROM cm_observations"));
+    if theirs < ours {
+        return Err(format!("refused: the source stops at observation {theirs}, memo already holds {ours}; it is not the database that was imported").into());
+    }
     for (table, _) in tables {
         let in_source: i64 = c.query_row(&format!("SELECT count(*) FROM src.\"{table}\""), [], |r| r.get(0))?;
         if in_source == 0 {
