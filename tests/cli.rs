@@ -91,7 +91,7 @@ fn summary_names_the_request_and_its_outcome() {
         ],
     );
     let digest = memo.out(&["digest"]);
-    assert!(digest.contains("asked: Fix the login page | result: The login page works again."), "{digest}");
+    assert!(digest.contains("asked: Fix the login page | result: The login page works again. The button was outside the form."), "{digest}");
     assert!(digest.len() <= 4800);
     assert_eq!(digest, memo.out(&["digest"]));
 }
@@ -110,7 +110,18 @@ fn capture_is_repeatable_and_keeps_messages_that_start_with_a_paste() {
     memo.capture("s1", &steps);
     memo.capture("s1", &steps);
     assert_eq!(memo.count("SELECT count(*) FROM events"), 2);
-    assert!(memo.out(&["digest"]).contains("asked: error log"));
+    assert!(memo.out(&["digest"]).contains("asked: why does this fail? |"), "{}", memo.out(&["digest"]));
+}
+
+#[test]
+fn an_open_request_keeps_the_earlier_result() {
+    let memo = Memo::new("open");
+    memo.capture(
+        "s1",
+        &[("prompt", "Open the pull request"), ("reply", "It is open as a draft."), ("prompt", "What do I tell the reviewer?"), ("reply", "Let me look."), ("tool", "ls")],
+    );
+    let digest = memo.out(&["digest"]);
+    assert!(digest.contains("asked: What do I tell the reviewer? | result: no final reply yet; before that: It is open as a draft."), "{digest}");
 }
 
 #[test]

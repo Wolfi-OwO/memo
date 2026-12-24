@@ -70,24 +70,54 @@ fn filler(prompt: &str) -> bool {
     WORDS.contains(&plain.trim())
 }
 
-/// The first sentence of a text, without markdown or paste tags, at most `max` characters.
-pub fn headline(text: &str, max: usize) -> String {
-    let mut plain = String::new();
-    for line in text.lines().map(str::trim).filter(|l| !(l.starts_with("<pasted_content") || l.starts_with("</pasted_content"))) {
-        let line: String = line.trim_start_matches(['#', '-', '>', ' ']).chars().filter(|c| !matches!(c, '*' | '`')).collect();
-        if !line.is_empty() {
-            plain = line;
-            break;
+/// The non-empty lines of a text without markdown. Pasted blocks and code are material, not
+/// what was said, so they only count when there is nothing else.
+fn plain_lines(text: &str) -> Vec<String> {
+    let (mut own, mut other) = (Vec::new(), Vec::new());
+    let (mut pasted, mut code) = (false, false);
+    for line in text.lines().map(str::trim) {
+        if line.starts_with("<pasted_content") {
+            pasted = true;
+        } else if line.starts_with("</pasted_content") {
+            pasted = false;
+        } else if line.starts_with("```") {
+            code = !code;
+        } else {
+            let line: String = line.trim_start_matches(['#', '-', '>', ' ']).chars().filter(|c| !matches!(c, '*' | '`')).collect();
+            if !line.is_empty() {
+                if pasted || code { &mut other } else { &mut own }.push(line);
+            }
         }
     }
-    let end = plain.find(". ").map(|i| i + 1).unwrap_or(plain.len());
-    let first = &plain[..end];
-    match first.char_indices().nth(max) {
-        None => first.to_string(),
+    if own.is_empty() { other } else { own }
+}
+
+/// Cuts at a word so that at most `max` characters stay.
+fn clip(text: &str, max: usize) -> String {
+    match text.char_indices().nth(max) {
+        None => text.to_string(),
         Some((cut, _)) => {
-            let head = &first[..cut];
+            let head = &text[..cut];
             format!("{}…", head[..head.rfind(' ').unwrap_or(head.len())].trim_end())
         }
+    }
+}
+
+/// The first sentence, as a title.
+pub fn headline(text: &str, max: usize) -> String {
+    let lines = plain_lines(text);
+    let line = lines.first().map(String::as_str).unwrap_or("");
+    clip(&line[..line.find(". ").map(|i| i + 1).unwrap_or(line.len())], max)
+}
+
+/// As many whole sentences as fit into `max` characters.
+fn gist(text: &str, max: usize) -> String {
+    let joined = plain_lines(text).join(" ");
+    let Some((limit, _)) = joined.char_indices().nth(max) else { return joined };
+    match joined[..limit].rfind(". ") {
+        // A very short first sentence says less than a cut longer one.
+        Some(end) if end >= limit / 3 => joined[..=end].to_string(),
+        _ => clip(&joined, max),
     }
 }
 
@@ -117,6 +147,10 @@ impl Outcome {
             }
         }
     }
+    fn finished(&mut self) -> Option<String> {
+        self.settle();
+        self.best.clone()
+    }
     /// An interrupted request has no final reply; its last announcement is then the best there is.
     pub fn get(mut self) -> String {
         self.settle();
@@ -137,6 +171,8 @@ fn recent(c: &Connection, project: &str) -> R<Vec<String>> {
         let mut rows = q.query([&session])?;
         let (mut day, mut asked, mut last_prompt) = (String::new(), String::new(), String::new());
         let mut outcome = Outcome::default();
+        // What came of the request before, for when the newest one is still open.
+        let mut before = None;
         while let Some(r) = rows.next()? {
             let (ts, kind, text): (String, String, String) = (r.get(0)?, r.get(1)?, r.get(2)?);
             day = ts;
@@ -146,6 +182,7 @@ fn recent(c: &Connection, project: &str) -> R<Vec<String>> {
                     if !text.starts_with("answer: ") {
                         if !filler(&text) {
                             asked = text.clone();
+                            before = outcome.finished().or(before);
                             outcome = Outcome::default();
                         }
                         last_prompt = text;
@@ -158,11 +195,13 @@ fn recent(c: &Connection, project: &str) -> R<Vec<String>> {
         if asked.is_empty() {
             asked = last_prompt;
         }
-        let mut result = headline(&outcome.get(), 240);
-        if result.is_empty() {
-            result = "no reply recorded".into();
-        }
-        out.push(format!("- {day} asked: {} | result: {result}", headline(&asked, 140)));
+        let result = match (outcome.finished(), before) {
+            (Some(done), _) => gist(&done, 240),
+            (None, Some(earlier)) => format!("no final reply yet; before that: {}", gist(&earlier, 200)),
+            (None, None) => gist(&outcome.get(), 240),
+        };
+        let result = if result.is_empty() { "no reply recorded".into() } else { result };
+        out.push(format!("- {day} asked: {} | result: {result}", gist(&asked, 140)));
     }
     Ok(out)
 }
