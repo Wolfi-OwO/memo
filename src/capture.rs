@@ -82,7 +82,7 @@ fn store(c: &Connection, v: &Value) -> R<()> {
             ("user", Some("text")) => {
                 let t = b["text"].as_str().unwrap_or("").trim();
                 // Harness messages arrive as user turns wrapped in tags or brackets.
-                if t.starts_with('<') || t.starts_with("[Request") || t.starts_with("Caveat:") {
+                if (t.starts_with('<') && !t.starts_with("<pasted_content")) || t.starts_with("[Request") || t.starts_with("Caveat:") {
                     continue;
                 }
                 ("prompt", t.to_string())

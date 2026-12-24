@@ -1,6 +1,6 @@
 //! The on-screen overview. It goes to the terminal only, never into the model's context.
 
-use crate::digest::{has_table, open_work, SAME_PROJECT};
+use crate::digest::{has_table, headline, open_work, Outcome, SAME_PROJECT};
 use crate::{one_line, R};
 use rusqlite::{params, Connection};
 
@@ -84,14 +84,6 @@ fn home_relative(path: &str) -> String {
     }
 }
 
-/// The first sentence of a reply, without markdown, as a title.
-fn headline(reply: &str) -> String {
-    let line = reply.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or("");
-    let plain: String = line.trim_start_matches(['#', '-', '>', ' ']).chars().filter(|c| !matches!(c, '*' | '`')).collect();
-    let end = plain.find(". ").map(|i| i + 1).unwrap_or(plain.len());
-    plain[..end].to_string()
-}
-
 /// memo's own entries: one per request, built from what was captured after it.
 fn turns(c: &Connection, project: &str, after: &str, limit: usize) -> R<Vec<Entry>> {
     let since: String = c
@@ -113,7 +105,7 @@ fn turns(c: &Connection, project: &str, after: &str, limit: usize) -> R<Vec<Entr
         session: String,
         at: String,
         prompt: String,
-        reply: String,
+        outcome: Outcome,
         file: Option<String>,
         tools: usize,
         chars: i64,
@@ -122,11 +114,11 @@ fn turns(c: &Connection, project: &str, after: &str, limit: usize) -> R<Vec<Entr
     let finish = |t: Turn, out: &mut Vec<Entry>| {
         let decision = t.prompt.starts_with("answer: ");
         let kind = if decision { "decision" } else if t.file.is_some() { "change" } else if t.tools > 0 { "discovery" } else { "prompt" };
-        let said = headline(&t.reply);
+        let said = headline(&t.outcome.get(), 160);
         let title = if decision {
             format!("Chose: {}", t.prompt.trim_start_matches("answer: "))
         } else if said.is_empty() {
-            t.prompt.clone()
+            headline(&t.prompt, 160)
         } else {
             said
         };
@@ -149,17 +141,18 @@ fn turns(c: &Connection, project: &str, after: &str, limit: usize) -> R<Vec<Entr
         }
         match kind.as_str() {
             "prompt" => {
-                turn = Some(Turn { row, session, at, chars: text.len() as i64, prompt: text, reply: String::new(), file: None, tools: 0, work: 0 })
+                turn = Some(Turn { row, session, at, chars: text.len() as i64, prompt: text, outcome: Outcome::default(), file: None, tools: 0, work: 0 })
             }
             _ => {
                 let Some(t) = turn.as_mut() else { continue };
                 match kind.as_str() {
                     "reply" => {
                         t.chars += text.len() as i64;
-                        t.reply = text;
+                        t.outcome.reply(text);
                     }
                     "tool" => {
                         t.tools += 1;
+                        t.outcome.tool();
                         if t.file.is_none() {
                             t.file = text.strip_prefix("Edit ").or_else(|| text.strip_prefix("Write ")).map(String::from);
                         }

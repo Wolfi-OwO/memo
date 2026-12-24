@@ -29,7 +29,7 @@ Words and fragments use SQLite FTS5. Meaning uses the static embedding model `mi
 
 ## Setup
 
-`cargo build --release`, link `target/release/memo` to `~/.local/bin/memo`, and add these command hooks to `~/.claude/settings.json`:
+Run `cargo test`, then `cargo build --release`, link `target/release/memo` to `~/.local/bin/memo`, and add these command hooks to `~/.claude/settings.json`:
 `SessionStart` (matcher `startup|clear|compact`): `memo digest --hook`; `Stop` (async), `PreCompact`, `SessionEnd`: `memo capture`.
 
 To remove it, delete those four hooks (or restore `settings.json.bak-before-memo`), the link, and `~/.local/share/memo`.

@@ -134,6 +134,14 @@ fn distance(a: &[char], b: &[char]) -> usize {
     rows[a.len()][b.len()]
 }
 
+/// A word the embedding model knows is spelled right, even if nothing stored uses it.
+fn real_word(word: &str) -> bool {
+    std::fs::read(data_dir().join("models").join(MODEL).join("tokenizer.json"))
+        .ok()
+        .and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok())
+        .is_some_and(|t| t["model"]["vocab"].get(word).is_some())
+}
+
 /// The most used known word close to a word that occurs nowhere. None if the word is fine as it is.
 fn correct(c: &Connection, word: &str) -> R<Option<String>> {
     let w: Vec<char> = word.chars().collect();
@@ -142,6 +150,9 @@ fn correct(c: &Connection, word: &str) -> R<Option<String>> {
     }
     // Known, or the beginning of something known.
     if c.query_row("SELECT 1 FROM parts WHERE parts MATCH ?1 LIMIT 1", [quoted(word)], |_| Ok(())).is_ok() {
+        return Ok(None);
+    }
+    if real_word(word) {
         return Ok(None);
     }
     let allowed = if w.len() > 6 { 2 } else { 1 };
@@ -238,15 +249,13 @@ fn excerpt(title: &str, body: &str, terms: &[String]) -> String {
 
 pub fn run(c: &Connection, query: &str, project: Option<&str>, mode: Mode, limit: usize) -> R<Vec<Hit>> {
     let mut terms = terms(query);
-    let mut query = query.to_string();
     for t in terms.iter_mut() {
         if let Some(right) = correct(c, t)? {
             eprintln!("memo: searching for '{right}' instead of '{t}'");
-            query = query.to_lowercase().replace(t.as_str(), &right);
             *t = right;
         }
     }
-    let query = query.as_str();
+    // Meaning search gets the words as typed, so a wrong correction cannot steer it too.
     let mut rankings: Vec<(f64, Vec<i64>)> = Vec::new();
     if mode != Mode::Vector && !terms.is_empty() {
         rankings.push((1.0, by_words(c, &terms, project)?));
