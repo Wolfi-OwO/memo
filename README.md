@@ -7,6 +7,7 @@ Hooks read the new part of each transcript into a local SQLite database; a short
 
 | Command | What it does |
 |---|---|
+| `memo resume` | Hook after a compaction (`asyncRewake`): wakes the session to finish open work, once per message of yours |
 | `memo search [-p project] words` | Search by word, part of a word and meaning, with spelling correction; `--words` or `--meaning` for one kind |
 | `memo reindex` | Rebuild the search indexes from the stored records |
 | `memo search --tools words` | Scan raw tool calls |

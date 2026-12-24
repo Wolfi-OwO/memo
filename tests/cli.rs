@@ -125,6 +125,19 @@ fn an_open_request_keeps_the_earlier_result() {
 }
 
 #[test]
+fn a_session_is_woken_once_per_message() {
+    let memo = Memo::new("resume");
+    let hook = r#"{"session_id":"s1"}"#;
+    let woken = || memo.run(&["resume"], hook).status.code() == Some(2);
+    assert!(!woken(), "nothing was asked yet");
+    memo.capture("s1", &[("prompt", "Build the page")]);
+    assert!(woken());
+    assert!(!woken(), "a second compaction must not wake it again");
+    memo.capture("s1", &[("prompt", "Build the page"), ("reply", "Started."), ("prompt", "Add a footer")]);
+    assert!(woken());
+}
+
+#[test]
 fn spelling_is_corrected_but_real_words_are_kept() {
     let memo = Memo::new("spelling");
     memo.capture("s1", &[("prompt", "the scan reported a positive match for the hero image"), ("reply", "A false positive on the hero image.")]);

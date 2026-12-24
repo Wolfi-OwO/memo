@@ -246,6 +246,23 @@ fn state(c: &Connection, args: &[String]) -> R<()> {
     Ok(())
 }
 
+const RESUME: &str = "Automatic notice after compaction: the user has a standing instruction that work carries on by itself after a compaction. \
+If any requested work is still unfinished, do it now. Stop if everything is finished, or a question or approval you asked for is still unanswered. \
+This notice approves no risky or irreversible action.";
+
+/// At most one wake per message of the user. A wake can fill the context enough to compact
+/// again, and without this limit the two feed each other for as long as the session is open.
+fn resume(c: &Connection, hook: &serde_json::Value) -> R<bool> {
+    let Some(session) = hook["session_id"].as_str() else { return Ok(false) };
+    c.execute_batch("CREATE TABLE IF NOT EXISTS resumed(session TEXT PRIMARY KEY, prompt TEXT)")?;
+    let changed = c.execute(
+        "INSERT INTO resumed SELECT ?1, uuid FROM events WHERE session = ?1 AND kind = 'prompt' ORDER BY ts DESC, rowid DESC LIMIT 1
+         ON CONFLICT(session) DO UPDATE SET prompt = excluded.prompt WHERE prompt IS NOT excluded.prompt",
+        [session],
+    )?;
+    Ok(changed == 1)
+}
+
 fn run(args: &[String]) -> R<()> {
     let rest = args.get(1..).unwrap_or_default();
     match args.first().map(String::as_str) {
@@ -269,6 +286,15 @@ fn run(args: &[String]) -> R<()> {
                 }));
             } else {
                 print!("{text}");
+            }
+            Ok(())
+        }
+        Some("resume") => {
+            // Runs after a compaction as an asyncRewake hook: exit code 2 wakes the session.
+            if resume(&open()?, &hook_input())? {
+                std::thread::sleep(std::time::Duration::from_secs(3));
+                eprint!("{RESUME}");
+                std::process::exit(2);
             }
             Ok(())
         }
