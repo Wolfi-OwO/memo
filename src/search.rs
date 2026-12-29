@@ -39,15 +39,29 @@ CREATE TRIGGER docs_removed AFTER DELETE ON docs BEGIN
   DELETE FROM vectors WHERE id = old.id;
 END;";
 
-pub fn add(c: &Connection, reference: &str, project: &str, date: &str, title: &str, body: &str) -> R<()> {
-    c.prepare_cached("INSERT OR IGNORE INTO docs(ref, project, date, title, body) VALUES(?1,?2,?3,?4,?5)")?
-        .execute(params![reference, project, date, title, body])?;
+pub fn add(
+    c: &Connection,
+    reference: &str,
+    project: &str,
+    date: &str,
+    title: &str,
+    body: &str,
+) -> R<()> {
+    c.prepare_cached(
+        "INSERT OR IGNORE INTO docs(ref, project, date, title, body) VALUES(?1,?2,?3,?4,?5)",
+    )?
+    .execute(params![reference, project, date, title, body])?;
     Ok(())
 }
 
 /// Rebuilds the documents from the stored records, imported and captured.
 pub fn reindex(c: &Connection) -> R<()> {
-    let exists = |t: &str| c.query_row("SELECT 1 FROM sqlite_master WHERE name = ?1", [t], |_| Ok(())).is_ok();
+    let exists = |t: &str| {
+        c.query_row("SELECT 1 FROM sqlite_master WHERE name = ?1", [t], |_| {
+            Ok(())
+        })
+        .is_ok()
+    };
     // Unchanged records keep their vectors: only rows whose text differs are replaced.
     c.execute_batch("CREATE TEMP TABLE IF NOT EXISTS fresh(ref TEXT PRIMARY KEY, project TEXT, date TEXT, title TEXT, body TEXT); DELETE FROM fresh;")?;
     for (table, sql) in [
@@ -85,13 +99,19 @@ fn load_model() -> Option<StaticModel> {
 }
 
 fn quantize(v: &[f32]) -> Vec<u8> {
-    v.iter().map(|x| (x * 127.0).round().clamp(-127.0, 127.0) as i8 as u8).collect()
+    v.iter()
+        .map(|x| (x * 127.0).round().clamp(-127.0, 127.0) as i8 as u8)
+        .collect()
 }
 
 /// Embeds what has no vector yet. Done here, not in the hooks, so capture stays instant.
 pub fn embed_missing(c: &Connection, model: &StaticModel) -> R<usize> {
     let mut q = c.prepare("SELECT d.id, d.title || ' ' || substr(d.body, 1, ?2) FROM docs d LEFT JOIN vectors v ON v.id = d.id AND v.model = ?1 WHERE v.id IS NULL")?;
-    let todo: Vec<(i64, String)> = q.query_map(params![MODEL, EMBED_CHARS as i64], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<Result<_, _>>()?;
+    let todo: Vec<(i64, String)> = q
+        .query_map(params![MODEL, EMBED_CHARS as i64], |r| {
+            Ok((r.get(0)?, r.get(1)?))
+        })?
+        .collect::<Result<_, _>>()?;
     if todo.is_empty() {
         return Ok(0);
     }
@@ -99,7 +119,8 @@ pub fn embed_missing(c: &Connection, model: &StaticModel) -> R<usize> {
     for chunk in todo.chunks(512) {
         let texts: Vec<String> = chunk.iter().map(|(_, t)| t.clone()).collect();
         for ((id, _), v) in chunk.iter().zip(model.encode(&texts)) {
-            tx.prepare_cached("INSERT OR REPLACE INTO vectors VALUES(?1,?2,?3)")?.execute(params![id, MODEL, quantize(&v)])?;
+            tx.prepare_cached("INSERT OR REPLACE INTO vectors VALUES(?1,?2,?3)")?
+                .execute(params![id, MODEL, quantize(&v)])?;
         }
     }
     tx.commit()?;
@@ -108,7 +129,9 @@ pub fn embed_missing(c: &Connection, model: &StaticModel) -> R<usize> {
 
 fn terms(query: &str) -> Vec<String> {
     query
-        .split(|ch: char| !(ch.is_alphanumeric() || ch == '_' || ch == '-' || ch == '.' || ch == '/'))
+        .split(|ch: char| {
+            !(ch.is_alphanumeric() || ch == '_' || ch == '-' || ch == '.' || ch == '/')
+        })
         .map(|w| w.trim_matches(['.', '-', '/']).to_lowercase())
         .filter(|w| w.chars().count() > 1)
         .collect()
@@ -123,7 +146,9 @@ fn distance(a: &[char], b: &[char]) -> usize {
                 i + j
             } else {
                 let same = usize::from(a[i - 1] != b[j - 1]);
-                let mut best = (rows[i - 1][j] + 1).min(rows[i][j - 1] + 1).min(rows[i - 1][j - 1] + same);
+                let mut best = (rows[i - 1][j] + 1)
+                    .min(rows[i][j - 1] + 1)
+                    .min(rows[i - 1][j - 1] + same);
                 if i > 1 && j > 1 && a[i - 1] == b[j - 2] && a[i - 2] == b[j - 1] {
                     best = best.min(rows[i - 2][j - 2] + 1);
                 }
@@ -149,7 +174,13 @@ fn correct(c: &Connection, word: &str) -> R<Option<String>> {
         return Ok(None);
     }
     // Known, or the beginning of something known.
-    if c.query_row("SELECT 1 FROM parts WHERE parts MATCH ?1 LIMIT 1", [quoted(word)], |_| Ok(())).is_ok() {
+    if c.query_row(
+        "SELECT 1 FROM parts WHERE parts MATCH ?1 LIMIT 1",
+        [quoted(word)],
+        |_| Ok(()),
+    )
+    .is_ok()
+    {
         return Ok(None);
     }
     if real_word(word) {
@@ -159,12 +190,21 @@ fn correct(c: &Connection, word: &str) -> R<Option<String>> {
     // Typos rarely hit the first letter, and that keeps the list to scan short.
     let mut q = c.prepare("SELECT term, n FROM vocab WHERE term >= ?1 AND term < ?2 AND length(term) BETWEEN ?3 AND ?4")?;
     let next = char::from_u32(w[0] as u32 + 1).unwrap_or(w[0]);
-    let mut rows = q.query(params![w[0].to_string(), next.to_string(), (w.len() - allowed) as i64, (w.len() + allowed) as i64])?;
+    let mut rows = q.query(params![
+        w[0].to_string(),
+        next.to_string(),
+        (w.len() - allowed) as i64,
+        (w.len() + allowed) as i64
+    ])?;
     let mut best: Option<(usize, i64, String)> = None;
     while let Some(r) = rows.next()? {
         let (term, n): (String, i64) = (r.get(0)?, r.get(1)?);
         let d = distance(&w, &term.chars().collect::<Vec<_>>());
-        if d <= allowed && best.as_ref().is_none_or(|b| d < b.0 || (d == b.0 && n > b.1)) {
+        if d <= allowed
+            && best
+                .as_ref()
+                .is_none_or(|b| d < b.0 || (d == b.0 && n > b.1))
+        {
             best = Some((d, n, term));
         }
     }
@@ -192,22 +232,38 @@ fn by_words(c: &Connection, terms: &[String], project: Option<&str>) -> R<Vec<i6
     let mut out = matches(c, "words", &each.join(" AND "), project)?;
     if out.len() < POOL && each.len() > 1 {
         let seen: HashSet<i64> = out.iter().copied().collect();
-        out.extend(matches(c, "words", &each.join(" OR "), project)?.into_iter().filter(|i| !seen.contains(i)));
+        out.extend(
+            matches(c, "words", &each.join(" OR "), project)?
+                .into_iter()
+                .filter(|i| !seen.contains(i)),
+        );
     }
     Ok(out)
 }
 
 /// Substring matches: fragments of identifiers, file names and compounds.
 fn by_parts(c: &Connection, terms: &[String], project: Option<&str>) -> R<Vec<i64>> {
-    let each: Vec<String> = terms.iter().filter(|w| w.chars().count() >= 3).map(|w| quoted(w)).collect();
+    let each: Vec<String> = terms
+        .iter()
+        .filter(|w| w.chars().count() >= 3)
+        .map(|w| quoted(w))
+        .collect();
     if each.is_empty() {
         return Ok(Vec::new());
     }
     matches(c, "parts", &each.join(" OR "), project)
 }
 
-fn by_meaning(c: &Connection, model: &StaticModel, query: &str, project: Option<&str>) -> R<Vec<i64>> {
-    let wanted: Vec<i8> = quantize(&model.encode_single(query)).into_iter().map(|b| b as i8).collect();
+fn by_meaning(
+    c: &Connection,
+    model: &StaticModel,
+    query: &str,
+    project: Option<&str>,
+) -> R<Vec<i64>> {
+    let wanted: Vec<i8> = quantize(&model.encode_single(query))
+        .into_iter()
+        .map(|b| b as i8)
+        .collect();
     // Without a project filter the documents table is not needed, and it is the large one.
     let sql = match project {
         Some(_) => format!("SELECT v.id, v.v FROM vectors v JOIN docs d ON d.id = v.id WHERE v.model = ?1 AND {IN_PROJECT}"),
@@ -219,7 +275,11 @@ fn by_meaning(c: &Connection, model: &StaticModel, query: &str, project: Option<
     let mut scored: Vec<(i32, i64)> = Vec::new();
     while let Some(r) = rows.next()? {
         let v = r.get_ref(1)?.as_blob()?;
-        let score = v.iter().zip(&wanted).map(|(a, b)| (*a as i8) as i32 * *b as i32).sum();
+        let score = v
+            .iter()
+            .zip(&wanted)
+            .map(|(a, b)| (*a as i8) as i32 * *b as i32)
+            .sum();
         scored.push((score, r.get(0)?));
     }
     scored.sort_unstable_by(|a, b| b.cmp(a));
@@ -239,7 +299,11 @@ fn excerpt(title: &str, body: &str, terms: &[String]) -> String {
         return one_line(title, 200);
     }
     let lower = body.to_lowercase();
-    let at = terms.iter().filter_map(|w| lower.find(w.as_str())).min().unwrap_or(0);
+    let at = terms
+        .iter()
+        .filter_map(|w| lower.find(w.as_str()))
+        .min()
+        .unwrap_or(0);
     let mut start = at.saturating_sub(60).min(body.len());
     while !body.is_char_boundary(start) {
         start -= 1;
@@ -247,7 +311,13 @@ fn excerpt(title: &str, body: &str, terms: &[String]) -> String {
     one_line(&body[start..], 200)
 }
 
-pub fn run(c: &Connection, query: &str, project: Option<&str>, mode: Mode, limit: usize) -> R<Vec<Hit>> {
+pub fn run(
+    c: &Connection,
+    query: &str,
+    project: Option<&str>,
+    mode: Mode,
+    limit: usize,
+) -> R<Vec<Hit>> {
     let mut terms = terms(query);
     for t in terms.iter_mut() {
         if let Some(right) = correct(c, t)? {
@@ -267,7 +337,10 @@ pub fn run(c: &Connection, query: &str, project: Option<&str>, mode: Mode, limit
                 embed_missing(c, &model)?;
                 rankings.push((1.0, by_meaning(c, &model, query, project)?));
             }
-            None => eprintln!("memo: no embedding model in {}, searching words only", data_dir().join("models").join(MODEL).display()),
+            None => eprintln!(
+                "memo: no embedding model in {}, searching words only",
+                data_dir().join("models").join(MODEL).display()
+            ),
         }
     }
     // Reciprocal rank fusion: positions are comparable between rankings, raw scores are not.
@@ -287,11 +360,21 @@ pub fn run(c: &Connection, query: &str, project: Option<&str>, mode: Mode, limit
         if hits.len() == limit {
             break;
         }
-        let (reference, date, project, title, body): (String, String, String, String, String) =
-            get.query_row([id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)))?;
+        let (reference, date, project, title, body): (String, String, String, String, String) = get
+            .query_row([id], |r| {
+                Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))
+            })?;
         // The same prompt is often stored twice, once imported and once captured.
-        if seen.insert(format!("{title}|{}", body.chars().take(200).collect::<String>())) {
-            hits.push(Hit { text: excerpt(&title, &body, &terms), reference, date, project });
+        if seen.insert(format!(
+            "{title}|{}",
+            body.chars().take(200).collect::<String>()
+        )) {
+            hits.push(Hit {
+                text: excerpt(&title, &body, &terms),
+                reference,
+                date,
+                project,
+            });
         }
     }
     Ok(hits)

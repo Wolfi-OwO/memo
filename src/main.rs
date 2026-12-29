@@ -25,16 +25,25 @@ pub fn home() -> PathBuf {
 }
 
 pub fn data_dir() -> PathBuf {
-    std::env::var_os("MEMO_DIR").map(PathBuf::from).unwrap_or_else(|| home().join(".local/share/memo"))
+    std::env::var_os("MEMO_DIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| home().join(".local/share/memo"))
 }
 
 pub fn open() -> R<Connection> {
     use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
     let dir = data_dir();
-    std::fs::DirBuilder::new().recursive(true).mode(0o700).create(&dir)?;
+    std::fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(&dir)?;
     let path = dir.join("memo.db");
     // Created by hand first so the file is never readable by others, not even briefly.
-    std::fs::OpenOptions::new().create(true).append(true).mode(0o600).open(&path)?;
+    std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .mode(0o600)
+        .open(&path)?;
     let c = Connection::open(path)?;
     c.busy_timeout(std::time::Duration::from_secs(10))?;
     // Switching to WAL needs a write lock, so only do it once.
@@ -90,7 +99,11 @@ pub fn project_of(cwd: &str) -> String {
             return name(p);
         }
         if let Ok(s) = std::fs::read_to_string(&git) {
-            if let Some(main) = s.trim().strip_prefix("gitdir: ").and_then(|g| g.split_once("/.git/worktrees/")) {
+            if let Some(main) = s
+                .trim()
+                .strip_prefix("gitdir: ")
+                .and_then(|g| g.split_once("/.git/worktrees/"))
+            {
                 return name(Path::new(main.0));
             }
             return name(p);
@@ -101,11 +114,17 @@ pub fn project_of(cwd: &str) -> String {
 }
 
 fn name(p: &Path) -> String {
-    p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()
+    p.file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default()
 }
 
 fn here() -> String {
-    project_of(&std::env::current_dir().unwrap_or_default().to_string_lossy())
+    project_of(
+        &std::env::current_dir()
+            .unwrap_or_default()
+            .to_string_lossy(),
+    )
 }
 
 fn hook_input() -> serde_json::Value {
@@ -118,7 +137,8 @@ fn hook_input() -> serde_json::Value {
 }
 
 fn find(c: &Connection, args: &[String]) -> R<()> {
-    let (mut project, mut tools, mut mode, mut words) = (None, false, search::Mode::All, Vec::new());
+    let (mut project, mut tools, mut mode, mut words) =
+        (None, false, search::Mode::All, Vec::new());
     let mut it = args.iter();
     while let Some(a) = it.next() {
         match a.as_str() {
@@ -253,7 +273,9 @@ This notice approves no risky or irreversible action.";
 /// At most one wake per message of the user. A wake can fill the context enough to compact
 /// again, and without this limit the two feed each other for as long as the session is open.
 fn resume(c: &Connection, hook: &serde_json::Value) -> R<bool> {
-    let Some(session) = hook["session_id"].as_str() else { return Ok(false) };
+    let Some(session) = hook["session_id"].as_str() else {
+        return Ok(false);
+    };
     c.execute_batch("CREATE TABLE IF NOT EXISTS resumed(session TEXT PRIMARY KEY, prompt TEXT)")?;
     let changed = c.execute(
         "INSERT INTO resumed SELECT ?1, uuid FROM events WHERE session = ?1 AND kind = 'prompt' ORDER BY ts DESC, rowid DESC LIMIT 1
@@ -269,7 +291,11 @@ fn run(args: &[String]) -> R<()> {
         Some("capture") => capture::run(&mut open()?, &hook_input()),
         Some("digest") => {
             // Only a hook sends input. A script with an open pipe would otherwise wait forever.
-            let input = if rest.iter().any(|a| a == "--hook") { hook_input() } else { Default::default() };
+            let input = if rest.iter().any(|a| a == "--hook") {
+                hook_input()
+            } else {
+                Default::default()
+            };
             // Injection stays off until `memo on`, so it never doubles another memory plugin.
             if rest.iter().any(|a| a == "--hook") && !data_dir().join("inject").exists() {
                 return Ok(());
@@ -280,10 +306,13 @@ fn run(args: &[String]) -> R<()> {
             if rest.iter().any(|a| a == "--hook") {
                 // Two channels: the overview is for the person, only the short text reaches the model.
                 let message = status::build(&c, &cwd, text.len())?;
-                print!("{}", serde_json::json!({
-                    "systemMessage": message,
-                    "hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": text},
-                }));
+                print!(
+                    "{}",
+                    serde_json::json!({
+                        "systemMessage": message,
+                        "hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": text},
+                    })
+                );
             } else {
                 print!("{text}");
             }
@@ -305,7 +334,12 @@ fn run(args: &[String]) -> R<()> {
             out!("{}", status::build(&c, &project, loaded)?);
             Ok(())
         }
-        Some("import") => import::run(&open()?, rest.first().map(PathBuf::from).unwrap_or_else(|| home().join(".claude-mem/claude-mem.db"))),
+        Some("import") => import::run(
+            &open()?,
+            rest.first()
+                .map(PathBuf::from)
+                .unwrap_or_else(|| home().join(".claude-mem/claude-mem.db")),
+        ),
         Some("search") => find(&open()?, rest),
         Some("reindex") => {
             let c = open()?;
@@ -323,7 +357,11 @@ fn run(args: &[String]) -> R<()> {
                 "INSERT INTO events VALUES('note-'||lower(hex(randomblob(8))), 'manual', ?1, strftime('%Y-%m-%dT%H:%M:%fZ'), 'note', ?2)",
                 params![here(), text],
             )?;
-            let (id, date): (String, String) = c.query_row("SELECT uuid, substr(ts,1,10) FROM events WHERE rowid = last_insert_rowid()", [], |r| Ok((r.get(0)?, r.get(1)?)))?;
+            let (id, date): (String, String) = c.query_row(
+                "SELECT uuid, substr(ts,1,10) FROM events WHERE rowid = last_insert_rowid()",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )?;
             search::add(&c, &format!("event:{id}"), &here(), &date, "", &text)?;
             Ok(())
         }

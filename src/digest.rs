@@ -10,7 +10,10 @@ const CAP: usize = 4800;
 pub const SAME_PROJECT: &str = "(project = ?1 OR project LIKE ?1 || '/%')";
 
 pub fn has_table(c: &Connection, t: &str) -> bool {
-    c.query_row("SELECT 1 FROM sqlite_master WHERE name = ?1", [t], |_| Ok(())).is_ok()
+    c.query_row("SELECT 1 FROM sqlite_master WHERE name = ?1", [t], |_| {
+        Ok(())
+    })
+    .is_ok()
 }
 
 /// Latest value of every key wins, across imported and own entries; finished items drop out.
@@ -24,14 +27,23 @@ pub fn open_work(c: &Connection, project: &str, list: Option<&str>) -> R<Vec<Str
     let mut q = c.prepare(&sql)?;
     let mut rows = q.query(params![project])?;
     // Key: (list, task name); a row without a task sets plain keys of the list.
-    let mut items = std::collections::BTreeMap::<(String, String), serde_json::Map<String, serde_json::Value>>::new();
+    let mut items = std::collections::BTreeMap::<
+        (String, String),
+        serde_json::Map<String, serde_json::Value>,
+    >::new();
     while let Some(r) = rows.next()? {
         let name: String = r.get(0)?;
         if list.is_some_and(|l| l != name) {
             continue;
         }
-        let Ok(serde_json::Value::Object(f)) = serde_json::from_str(&r.get::<_, String>(1)?) else { continue };
-        let task = f.get("task").and_then(|t| t.as_str()).unwrap_or("").to_string();
+        let Ok(serde_json::Value::Object(f)) = serde_json::from_str(&r.get::<_, String>(1)?) else {
+            continue;
+        };
+        let task = f
+            .get("task")
+            .and_then(|t| t.as_str())
+            .unwrap_or("")
+            .to_string();
         let item = items.entry((name, task)).or_default();
         for (k, v) in f {
             if v.is_null() {
@@ -41,8 +53,17 @@ pub fn open_work(c: &Connection, project: &str, list: Option<&str>) -> R<Vec<Str
             }
         }
     }
-    let closed = |m: &serde_json::Map<String, serde_json::Value>| matches!(m.get("status").and_then(|s| s.as_str()), Some("done" | "dropped"));
-    let closed_lists: Vec<String> = items.iter().filter(|((_, t), m)| t.is_empty() && closed(m)).map(|((l, _), _)| l.clone()).collect();
+    let closed = |m: &serde_json::Map<String, serde_json::Value>| {
+        matches!(
+            m.get("status").and_then(|s| s.as_str()),
+            Some("done" | "dropped")
+        )
+    };
+    let closed_lists: Vec<String> = items
+        .iter()
+        .filter(|((_, t), m)| t.is_empty() && closed(m))
+        .map(|((l, _), _)| l.clone())
+        .collect();
     Ok(items
         .iter()
         .filter(|((l, _), m)| !closed(m) && !closed_lists.contains(l))
@@ -50,9 +71,19 @@ pub fn open_work(c: &Connection, project: &str, list: Option<&str>) -> R<Vec<Str
             let rest: Vec<String> = m
                 .iter()
                 .filter(|(k, _)| k.as_str() != "task")
-                .map(|(k, v)| format!("{k}={}", v.as_str().map(String::from).unwrap_or_else(|| v.to_string())))
+                .map(|(k, v)| {
+                    format!(
+                        "{k}={}",
+                        v.as_str()
+                            .map(String::from)
+                            .unwrap_or_else(|| v.to_string())
+                    )
+                })
                 .collect();
-            format!("- [{l}] {}", one_line(&format!("{task} ({})", rest.join(", ")), 300))
+            format!(
+                "- [{l}] {}",
+                one_line(&format!("{task} ({})", rest.join(", ")), 300)
+            )
         })
         .collect())
 }
@@ -65,8 +96,29 @@ fn lines(c: &Connection, sql: &str, project: &str) -> R<Vec<String>> {
 
 /// Prompts that only tell the work to go on say nothing about what was asked.
 fn filler(prompt: &str) -> bool {
-    let plain: String = prompt.to_lowercase().chars().filter(|c| c.is_alphanumeric() || *c == ' ').collect();
-    const WORDS: [&str; 16] = ["continue", "please continue", "go", "go on", "go ahead", "do it", "yes", "y", "ok", "okay", "proceed", "keep going", "next", "weiter", "ja", "mach weiter"];
+    let plain: String = prompt
+        .to_lowercase()
+        .chars()
+        .filter(|c| c.is_alphanumeric() || *c == ' ')
+        .collect();
+    const WORDS: [&str; 16] = [
+        "continue",
+        "please continue",
+        "go",
+        "go on",
+        "go ahead",
+        "do it",
+        "yes",
+        "y",
+        "ok",
+        "okay",
+        "proceed",
+        "keep going",
+        "next",
+        "weiter",
+        "ja",
+        "mach weiter",
+    ];
     WORDS.contains(&plain.trim())
 }
 
@@ -83,13 +135,21 @@ fn plain_lines(text: &str) -> Vec<String> {
         } else if line.starts_with("```") {
             code = !code;
         } else {
-            let line: String = line.trim_start_matches(['#', '-', '>', ' ']).chars().filter(|c| !matches!(c, '*' | '`')).collect();
+            let line: String = line
+                .trim_start_matches(['#', '-', '>', ' '])
+                .chars()
+                .filter(|c| !matches!(c, '*' | '`'))
+                .collect();
             if !line.is_empty() {
                 if pasted || code { &mut other } else { &mut own }.push(line);
             }
         }
     }
-    if own.is_empty() { other } else { own }
+    if own.is_empty() {
+        other
+    } else {
+        own
+    }
 }
 
 /// Cuts at a word so that at most `max` characters stay.
@@ -98,7 +158,10 @@ fn clip(text: &str, max: usize) -> String {
         None => text.to_string(),
         Some((cut, _)) => {
             let head = &text[..cut];
-            format!("{}…", head[..head.rfind(' ').unwrap_or(head.len())].trim_end())
+            format!(
+                "{}…",
+                head[..head.rfind(' ').unwrap_or(head.len())].trim_end()
+            )
         }
     }
 }
@@ -107,13 +170,18 @@ fn clip(text: &str, max: usize) -> String {
 pub fn headline(text: &str, max: usize) -> String {
     let lines = plain_lines(text);
     let line = lines.first().map(String::as_str).unwrap_or("");
-    clip(&line[..line.find(". ").map(|i| i + 1).unwrap_or(line.len())], max)
+    clip(
+        &line[..line.find(". ").map(|i| i + 1).unwrap_or(line.len())],
+        max,
+    )
 }
 
 /// As many whole sentences as fit into `max` characters.
 fn gist(text: &str, max: usize) -> String {
     let joined = plain_lines(text).join(" ");
-    let Some((limit, _)) = joined.char_indices().nth(max) else { return joined };
+    let Some((limit, _)) = joined.char_indices().nth(max) else {
+        return joined;
+    };
     match joined[..limit].rfind(". ") {
         // A very short first sentence says less than a cut longer one.
         Some(end) if end >= limit / 3 => joined[..=end].to_string(),
@@ -197,11 +265,20 @@ fn recent(c: &Connection, project: &str) -> R<Vec<String>> {
         }
         let result = match (outcome.finished(), before) {
             (Some(done), _) => gist(&done, 240),
-            (None, Some(earlier)) => format!("no final reply yet; before that: {}", gist(&earlier, 200)),
+            (None, Some(earlier)) => {
+                format!("no final reply yet; before that: {}", gist(&earlier, 200))
+            }
             (None, None) => gist(&outcome.get(), 240),
         };
-        let result = if result.is_empty() { "no reply recorded".into() } else { result };
-        out.push(format!("- {day} asked: {} | result: {result}", gist(&asked, 140)));
+        let result = if result.is_empty() {
+            "no reply recorded".into()
+        } else {
+            result
+        };
+        out.push(format!(
+            "- {day} asked: {} | result: {result}",
+            gist(&asked, 140)
+        ));
     }
     Ok(out)
 }

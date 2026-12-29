@@ -2,6 +2,11 @@
 name = "memo"
 version = "0.1.0"
 edition = "2021"
+description = "Session memory for Claude Code that uses no language model"
+license = "MIT"
+repository = "https://github.com/Wolfi-OwO/memo"
+readme = "README.md"
+publish = false
 
 [dependencies]
 model2vec-rs = { version = "0.6.1", default-features = false, features = ["onig"] }

@@ -29,7 +29,7 @@ fn thousands(n: i64) -> String {
     let s = n.to_string();
     let mut out = String::new();
     for (i, c) in s.chars().enumerate() {
-        if i > 0 && (s.len() - i) % 3 == 0 {
+        if i > 0 && (s.len() - i).is_multiple_of(3) {
             out.push(',');
         }
         out.push(c);
@@ -63,17 +63,35 @@ fn icon(kind: &str) -> &'static str {
 
 /// "2026-12-23 21:04" -> ("Dec 23, 2026", "9:04 PM")
 fn pretty(at: &str) -> (String, String) {
-    const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-    let part = |a: usize, b: usize| at.get(a..b).and_then(|s| s.parse::<usize>().ok()).unwrap_or(0);
+    const MONTHS: [&str; 12] = [
+        "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+    ];
+    let part = |a: usize, b: usize| {
+        at.get(a..b)
+            .and_then(|s| s.parse::<usize>().ok())
+            .unwrap_or(0)
+    };
     let (month, day, hour) = (part(5, 7), part(8, 10), part(11, 13));
-    let date = format!("{} {day}, {}", MONTHS.get(month.wrapping_sub(1)).unwrap_or(&"?"), at.get(..4).unwrap_or(""));
-    let time = format!("{}:{} {}", (hour + 11) % 12 + 1, at.get(14..16).unwrap_or("00"), if hour < 12 { "AM" } else { "PM" });
+    let date = format!(
+        "{} {day}, {}",
+        MONTHS.get(month.wrapping_sub(1)).unwrap_or(&"?"),
+        at.get(..4).unwrap_or("")
+    );
+    let time = format!(
+        "{}:{} {}",
+        (hour + 11) % 12 + 1,
+        at.get(14..16).unwrap_or("00"),
+        if hour < 12 { "AM" } else { "PM" }
+    );
     (date, time)
 }
 
 fn file_in(json: &str) -> Option<String> {
     let v: serde_json::Value = serde_json::from_str(json).ok()?;
-    v.get(0)?.as_str().filter(|s| !s.is_empty()).map(String::from)
+    v.get(0)?
+        .as_str()
+        .filter(|s| !s.is_empty())
+        .map(String::from)
 }
 
 fn home_relative(path: &str) -> String {
@@ -93,7 +111,11 @@ fn turns(c: &Connection, project: &str, after: &str, limit: usize) -> R<Vec<Entr
             |r| r.get(0),
         )
         .unwrap_or_default();
-    let since = if since.as_str() < after { after.to_string() } else { since };
+    let since = if since.as_str() < after {
+        after.to_string()
+    } else {
+        since
+    };
     let mut q = c.prepare(&format!(
         "SELECT rowid, session, strftime('%Y-%m-%d %H:%M',ts,'localtime'), kind, text FROM events
          WHERE {SAME_PROJECT} AND ts > ?2 ORDER BY session, ts, rowid"
@@ -113,7 +135,15 @@ fn turns(c: &Connection, project: &str, after: &str, limit: usize) -> R<Vec<Entr
     }
     let finish = |t: Turn, out: &mut Vec<Entry>| {
         let decision = t.prompt.starts_with("answer: ");
-        let kind = if decision { "decision" } else if t.file.is_some() { "change" } else if t.tools > 0 { "discovery" } else { "prompt" };
+        let kind = if decision {
+            "decision"
+        } else if t.file.is_some() {
+            "change"
+        } else if t.tools > 0 {
+            "discovery"
+        } else {
+            "prompt"
+        };
         let said = headline(&t.outcome.get(), 160);
         let title = if decision {
             format!("Chose: {}", t.prompt.trim_start_matches("answer: "))
@@ -127,7 +157,10 @@ fn turns(c: &Connection, project: &str, after: &str, limit: usize) -> R<Vec<Entr
             at: t.at,
             icon: icon(kind),
             title,
-            group: t.file.map(|f| home_relative(&f)).unwrap_or_else(|| "General".into()),
+            group: t
+                .file
+                .map(|f| home_relative(&f))
+                .unwrap_or_else(|| "General".into()),
             read: tokens(t.chars),
             work: t.work,
         });
@@ -135,13 +168,27 @@ fn turns(c: &Connection, project: &str, after: &str, limit: usize) -> R<Vec<Entr
     let mut out = Vec::new();
     let mut turn: Option<Turn> = None;
     while let Some(r) = rows.next()? {
-        let (row, session, at, kind, text): (i64, String, String, String, String) = (r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?);
-        if turn.as_ref().is_some_and(|t| t.session != session || kind == "prompt") {
+        let (row, session, at, kind, text): (i64, String, String, String, String) =
+            (r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?);
+        if turn
+            .as_ref()
+            .is_some_and(|t| t.session != session || kind == "prompt")
+        {
             finish(turn.take().unwrap(), &mut out);
         }
         match kind.as_str() {
             "prompt" => {
-                turn = Some(Turn { row, session, at, chars: text.len() as i64, prompt: text, outcome: Outcome::default(), file: None, tools: 0, work: 0 })
+                turn = Some(Turn {
+                    row,
+                    session,
+                    at,
+                    chars: text.len() as i64,
+                    prompt: text,
+                    outcome: Outcome::default(),
+                    file: None,
+                    tools: 0,
+                    work: 0,
+                })
             }
             _ => {
                 let Some(t) = turn.as_mut() else { continue };
@@ -154,7 +201,10 @@ fn turns(c: &Connection, project: &str, after: &str, limit: usize) -> R<Vec<Entr
                         t.tools += 1;
                         t.outcome.tool();
                         if t.file.is_none() {
-                            t.file = text.strip_prefix("Edit ").or_else(|| text.strip_prefix("Write ")).map(String::from);
+                            t.file = text
+                                .strip_prefix("Edit ")
+                                .or_else(|| text.strip_prefix("Write "))
+                                .map(String::from);
                         }
                     }
                     "usage" => t.work += text.parse::<i64>().unwrap_or(0),
@@ -188,7 +238,11 @@ fn entries(c: &Connection, project: &str, limit: usize) -> R<Vec<Entry>> {
                 at: r.get(1)?,
                 icon: icon(&r.get::<_, Option<String>>(2)?.unwrap_or_default()),
                 title: r.get(3)?,
-                group: r.get::<_, Option<String>>(4)?.and_then(|f| file_in(&f)).map(|f| home_relative(&f)).unwrap_or_else(|| "General".into()),
+                group: r
+                    .get::<_, Option<String>>(4)?
+                    .and_then(|f| file_in(&f))
+                    .map(|f| home_relative(&f))
+                    .unwrap_or_else(|| "General".into()),
                 read: tokens(r.get::<_, Option<i64>>(5)?.unwrap_or(0)),
                 work: r.get::<_, Option<i64>>(6)?.unwrap_or(0),
             });
@@ -215,7 +269,13 @@ fn sessions(c: &Connection, project: &str) -> R<Vec<(String, String, String)>> {
         ));
     }
     let mut q = c.prepare(&format!("SELECT * FROM ({sql}) ORDER BY at DESC LIMIT 6"))?;
-    let found = q.query_map(params![project], |r| Ok((r.get(0)?, r.get(1)?, r.get::<_, Option<String>>(2)?.unwrap_or_default())))?;
+    let found = q.query_map(params![project], |r| {
+        Ok((
+            r.get(0)?,
+            r.get(1)?,
+            r.get::<_, Option<String>>(2)?.unwrap_or_default(),
+        ))
+    })?;
     Ok(found.collect::<Result<_, _>>()?)
 }
 
@@ -232,7 +292,11 @@ pub fn build(c: &Connection, project: &str, loaded: usize) -> R<String> {
 }
 
 fn render(c: &Connection, project: &str, loaded: usize, limit: usize) -> R<String> {
-    let now: String = c.query_row("SELECT strftime('%Y-%m-%d %H:%M','now','localtime')", [], |r| r.get(0))?;
+    let now: String = c.query_row(
+        "SELECT strftime('%Y-%m-%d %H:%M','now','localtime')",
+        [],
+        |r| r.get(0),
+    )?;
     let (today, clock) = pretty(&now);
     let list = entries(c, project, limit)?;
     let rule = "─".repeat(WIDTH);
@@ -242,19 +306,33 @@ fn render(c: &Connection, project: &str, loaded: usize, limit: usize) -> R<Strin
     let (mut observations, mut work) = (0i64, 0i64);
     if has_table(c, "cm_observations") {
         let sql = format!("SELECT count(*), sum(length(concat_ws(' ', title, subtitle, narrative, text, facts))), sum(discovery_tokens) FROM cm_observations WHERE {SAME_PROJECT}");
-        let (n, chars, spent) = c.query_row(&sql, params![project], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, Option<i64>>(1)?, r.get::<_, Option<i64>>(2)?)))?;
+        let (n, chars, spent) = c.query_row(&sql, params![project], |r| {
+            Ok((
+                r.get::<_, i64>(0)?,
+                r.get::<_, Option<i64>>(1)?,
+                r.get::<_, Option<i64>>(2)?,
+            ))
+        })?;
         observations = n;
         stored += chars.unwrap_or(0);
         work = spent.unwrap_or(0);
     }
     let count = |kind: &str| -> R<i64> {
-        Ok(c.query_row(&format!("SELECT count(*) FROM events WHERE {SAME_PROJECT} AND kind=?2"), params![project, kind], |r| r.get(0))?)
+        Ok(c.query_row(
+            &format!("SELECT count(*) FROM events WHERE {SAME_PROJECT} AND kind=?2"),
+            params![project, kind],
+            |r| r.get(0),
+        )?)
     };
     work += c.query_row(&format!("SELECT coalesce(sum(CAST(text AS INTEGER)),0) FROM events WHERE {SAME_PROJECT} AND kind='usage'"), params![project], |r| r.get::<_, i64>(0))?;
 
     let read: i64 = list.iter().map(|e| e.read).sum();
     let spent: i64 = list.iter().map(|e| e.work).sum();
-    let savings = if spent > read { 100 - read * 100 / spent } else { 0 };
+    let savings = if spent > read {
+        100 - read * 100 / spent
+    } else {
+        0
+    };
     let last = list.last().map(|e| {
         let (date, time) = pretty(&e.at);
         format!("{date}, {time}")
@@ -270,7 +348,10 @@ fn render(c: &Connection, project: &str, loaded: usize, limit: usize) -> R<Strin
         thousands(tokens(loaded as i64)),
         list.len(),
     );
-    out.push_str(&format!("  Work investment:  {} tokens spent on the listed entries\n", thousands(spent)));
+    out.push_str(&format!(
+        "  Work investment:  {} tokens spent on the listed entries\n",
+        thousands(spent)
+    ));
     if savings > 0 {
         out.push_str(&format!("  Your savings:     {savings}% fewer tokens than redoing that work (≈{} to read these entries in full)\n", thousands(read)));
     }
@@ -292,7 +373,10 @@ fn render(c: &Connection, project: &str, loaded: usize, limit: usize) -> R<Strin
     while head.peek().is_some_and(|h| h.0 < first) {
         let (at, id, request) = head.next().unwrap();
         let (date, time) = pretty(at);
-        out.push_str(&format!("\n{id}  {} ({date}, {time})", one_line(request, 70)));
+        out.push_str(&format!(
+            "\n{id}  {} ({date}, {time})",
+            one_line(request, 70)
+        ));
     }
     for e in &list {
         let (date, time) = pretty(&e.at);
@@ -315,7 +399,15 @@ fn render(c: &Connection, project: &str, loaded: usize, limit: usize) -> R<Strin
         }
         // A repeated time stays blank, so the eye finds where it changes.
         let t = if time == shown_time { "" } else { &time };
-        out.push_str(&format!("  {:<7} {:>8}  {}  {:>5} {:>6}  {}\n", e.id, t, e.icon, short(e.read), short(e.work), one_line(&e.title, 70)));
+        out.push_str(&format!(
+            "  {:<7} {:>8}  {}  {:>5} {:>6}  {}\n",
+            e.id,
+            t,
+            e.icon,
+            short(e.read),
+            short(e.work),
+            one_line(&e.title, 70)
+        ));
         shown_time = time;
     }
 
@@ -329,6 +421,10 @@ fn render(c: &Connection, project: &str, loaded: usize, limit: usize) -> R<Strin
             out.push_str("  … all of it: memo state\n");
         }
     }
-    out.push_str(&format!("\n{rule}\n{} tokens of past research and decisions, for ≈{} tokens at session start.", short(work), thousands(tokens(loaded as i64))));
+    out.push_str(&format!(
+        "\n{rule}\n{} tokens of past research and decisions, for ≈{} tokens at session start.",
+        short(work),
+        thousands(tokens(loaded as i64))
+    ));
     Ok(out)
 }
