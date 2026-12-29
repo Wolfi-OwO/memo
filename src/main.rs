@@ -205,7 +205,7 @@ fn show(c: &Connection, id: &str) -> R<()> {
         _ => return Err("unknown kind".into()),
     };
     let mut q = c.prepare(&format!("SELECT * FROM {table} WHERE {key} = ?1"))?;
-    let cols: Vec<String> = q.column_names().iter().map(|s| s.to_string()).collect();
+    let cols: Vec<String> = q.column_names().map(str::to_string).collect();
     let mut rows = q.query(params![n])?;
     while let Some(r) = rows.next()? {
         for (i, col) in cols.iter().enumerate() {
