@@ -47,6 +47,7 @@ Then add the hooks to `~/.claude/settings.json` (merge them with any you already
 {
   "hooks": {
     "SessionStart": [{ "matcher": "startup|clear|compact", "hooks": [{ "type": "command", "command": "~/.local/bin/memo digest --hook" }] }],
+    "UserPromptSubmit": [{ "hooks": [{ "type": "command", "command": "~/.local/bin/memo fact" }] }],
     "Stop": [{ "hooks": [{ "type": "command", "command": "~/.local/bin/memo capture", "async": true }] }],
     "PreCompact": [{ "hooks": [{ "type": "command", "command": "~/.local/bin/memo capture" }] }],
     "SessionEnd": [{ "hooks": [{ "type": "command", "command": "~/.local/bin/memo capture" }] }]
@@ -60,6 +61,7 @@ To remove it, delete those hooks, the link, and `~/.local/share/memo`.
 
 | Command | What it does |
 |---|---|
+| `memo fact` | Prompt hook: every 5 to 10 prompts, or after 30 minutes, shows one figure on screen (tokens saved, records stored). Nothing is added to the model's context |
 | `memo resume` | Hook after a compaction (`asyncRewake`): wakes the session to finish open work, once per message of yours |
 | `memo search [-p project] words` | Search by word, part of a word and meaning, with spelling correction; `--words` or `--meaning` for one kind |
 | `memo reindex` | Rebuild the search indexes from the stored records |

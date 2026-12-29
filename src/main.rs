@@ -10,6 +10,7 @@ macro_rules! out {
 
 mod capture;
 mod digest;
+mod fact;
 mod import;
 mod search;
 mod status;
@@ -318,6 +319,13 @@ fn run(args: &[String]) -> R<()> {
             }
             Ok(())
         }
+        Some("fact") => {
+            // A prompt hook: plain output would reach the model, `systemMessage` only the screen.
+            if let Some(line) = fact::tick(&open()?)? {
+                print!("{}", serde_json::json!({ "systemMessage": line }));
+            }
+            Ok(())
+        }
         Some("resume") => {
             // Runs after a compaction as an asyncRewake hook: exit code 2 wakes the session.
             if resume(&open()?, &hook_input())? {
@@ -367,7 +375,9 @@ fn run(args: &[String]) -> R<()> {
         }
         Some("on") => Ok(std::fs::write(data_dir().join("inject"), "")?),
         Some("off") => Ok(std::fs::remove_file(data_dir().join("inject"))?),
-        _ => Err("memo capture|digest|status|import|reindex|search|show|state|note|on|off".into()),
+        _ => Err(
+            "memo capture|digest|status|fact|import|reindex|search|show|state|note|on|off".into(),
+        ),
     }
 }
 
@@ -376,7 +386,10 @@ fn main() {
     if let Err(e) = run(&args) {
         eprintln!("memo: {e}");
         // A failing hook must never disturb the session.
-        if !matches!(args.first().map(String::as_str), Some("capture" | "digest")) {
+        if !matches!(
+            args.first().map(String::as_str),
+            Some("capture" | "digest" | "fact")
+        ) {
             std::process::exit(1);
         }
     }

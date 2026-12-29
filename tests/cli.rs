@@ -228,3 +228,20 @@ fn import_refuses_a_source_that_is_behind() {
     assert!(!memo.run(&["import", &behind], "").status.success());
     assert_eq!(memo.count("SELECT count(*) FROM cm_observations"), 3);
 }
+
+#[test]
+fn a_fact_comes_within_ten_prompts_and_not_on_the_first() {
+    let memo = Memo::new("fact");
+    memo.capture(
+        "s1",
+        &[
+            ("prompt", "why is the upload slow"),
+            ("reply", "the proxy limits it"),
+        ],
+    );
+    let shown: Vec<String> = (0..10).map(|_| memo.out(&["fact"])).collect();
+    assert_eq!(shown[0], "");
+    let first = shown.iter().position(|s| !s.is_empty()).unwrap();
+    assert!((4..10).contains(&first), "prompt {first}");
+    assert!(shown[first].contains("systemMessage") && shown[first].contains("memo · "));
+}

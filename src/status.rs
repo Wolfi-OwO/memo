@@ -21,11 +21,11 @@ struct Entry {
 
 /// Measured on real requests: the digest costs one token per 2.4 characters. The usual "4 per token"
 /// understated it by 40%. Every figure derived from this is marked "≈".
-fn tokens(chars: i64) -> i64 {
+pub fn tokens(chars: i64) -> i64 {
     chars * 5 / 12
 }
 
-fn thousands(n: i64) -> String {
+pub fn thousands(n: i64) -> String {
     let s = n.to_string();
     let mut out = String::new();
     for (i, c) in s.chars().enumerate() {
@@ -37,7 +37,7 @@ fn thousands(n: i64) -> String {
     out
 }
 
-fn short(n: i64) -> String {
+pub fn short(n: i64) -> String {
     match n {
         0 => "–".into(),
         1..=999 => n.to_string(),
